@@ -21,7 +21,14 @@ const userSchema = new mongoose.Schema({
     default: 'Maintenance' 
   },
   membershipPlan: { type: String, default: 'Free Trial' },
-
+planExpiryDate: {
+    type: Date,
+    default: null
+  },
+  lastCheckIn: {
+    type: Date,
+    default: null
+  },
   assignedTrainer: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Trainer',

@@ -111,6 +111,11 @@ app.use('/api/contact', require('./routes/contactRoutes'));
 app.use('/api/ai', require('./routes/aiRoutes'));
 app.use('/api/analytics', require('./routes/analyticsRoutes'));
 app.use('/api/programs', require('./routes/programRoutes'));
+app.use('/api/programs', require('./routes/programRoutes'));
+app.use('/api/attendance', require('./routes/attendanceRoutes'));
+app.use('/api/diet', require('./routes/dietRoutes'));
+
+
 
 app.get('/', (req, res) => {
   res.status(200).send('TitanFit Gym API Running Successfully with Hardened Security');

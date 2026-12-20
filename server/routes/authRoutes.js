@@ -1,92 +1,98 @@
 const express = require('express');
-const passport = require('passport');
-const rateLimit = require('express-rate-limit');
 const router = express.Router();
+const User = require('../models/User');
+const Attendance = require('../models/Attendance');
 
-const {
-  registerUser,
-  loginUser,
-  getUserProfile,
-  updateUserProfile,
-  getAllMembers,
-  updateMemberByAdmin,
-  googleAuthCallback,
-  uploadProfilePic,
-  sendOtp,
-  verifyOtp
-} = require('../controllers/authController');
+// POST /api/attendance/checkin — Reception QR Scan Verification
+router.post('/checkin', async (req, res) => {
+  try {
+    const { memberId } = req.body;
+    if (!memberId) {
+      return res.status(400).json({ success: false, message: 'Member ID is required.' });
+    }
 
-const { protect, isAdmin } = require('../middleware/authMiddleware');
-const upload = require('../middleware/uploadMiddleware');
+    const member = await User.findById(memberId).select('-password');
+    if (!member) {
+      return res.status(404).json({ success: false, message: 'Invalid Member QR Code.' });
+    }
 
-const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
+    const now = new Date();
+    const isExpired = !member.planExpiryDate || new Date(member.planExpiryDate) < now;
 
-// ---------------- RATE LIMITERS SETUP ----------------
+    if (isExpired) {
+      await Attendance.create({
+        user: member._id,
+        status: 'DENIED_EXPIRED',
+        planAtCheckIn: member.activePlan || 'None',
+      });
 
-// Strict Limiter: For OTP generation & verification (Brute-force protection)
-const otpLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 Minutes
-  max: 5,                   // Max 5 OTP requests per 15 mins per IP
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many OTP requests from this IP. Please try again after 15 minutes.'
+      return res.status(403).json({
+        success: false,
+        access: 'DENIED',
+        memberName: member.name,
+        plan: member.activePlan || 'No Active Plan',
+        message: 'Membership Expired! Please renew at reception.',
+      });
+    }
+
+    const daysLeft = Math.ceil((new Date(member.planExpiryDate) - now) / (1000 * 60 * 60 * 24));
+    member.lastCheckIn = now;
+    await member.save();
+
+    await Attendance.create({
+      user: member._id,
+      status: 'GRANTED',
+      planAtCheckIn: member.activePlan,
+    });
+
+    return res.status(200).json({
+      success: true,
+      access: 'GRANTED',
+      memberName: member.name,
+      plan: member.activePlan,
+      daysLeft,
+      message: `Access Granted! ${daysLeft} day(s) remaining.`,
+    });
+  } catch (error) {
+    console.error('Check-in Error:', error);
+    return res.status(500).json({ success: false, message: 'Server error verifying QR code.' });
   }
 });
 
-// Auth Limiter: For Login & Registration routes
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 Minutes
-  max: 10,                  // Max 10 attempts per 15 mins per IP
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many authentication attempts. Please try again after 15 minutes.'
+// GET /api/attendance/live-crowd — Last 90 min active check-ins
+router.get('/live-crowd', async (req, res) => {
+  try {
+    const ninetyMinsAgo = new Date(Date.now() - 90 * 60 * 1000);
+    const activeMembers = await Attendance.distinct('user', {
+      status: 'GRANTED',
+      checkInTime: { $gte: ninetyMinsAgo },
+    });
+
+    const count = activeMembers.length;
+    const level = count < 10 ? 'Low' : count < 25 ? 'Moderate' : 'Peak';
+
+    return res.status(200).json({
+      success: true,
+      activeCount: count,
+      level,
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: 'Could not fetch live crowd.' });
   }
 });
 
-// ---------------- ROUTES ----------------
+// GET /api/attendance/recent — Admin Dashboard recent scans
+router.get('/recent', async (req, res) => {
+  try {
+    const logs = await Attendance.find()
+      .populate('user', 'name email activePlan')
+      .sort({ checkInTime: -1 })
+      .limit(20);
 
-// Standard Authentication Routes (Rate-limited)
-router.post('/register', authLimiter, registerUser);
-router.post('/login', authLimiter, loginUser);
-router.get('/profile', protect, getUserProfile);
-router.put('/profile', protect, updateUserProfile);
-
-// Resend OTP Routes (Strictly Rate-limited)
-router.post('/send-otp', otpLimiter, sendOtp);
-router.post('/verify-otp', otpLimiter, verifyOtp);
-
-// Multer Image Upload Route
-router.post(
-  '/upload-avatar', 
-  protect, 
-  upload.single('profilePic'), 
-  uploadProfilePic
-);
-
-// Google OAuth Routes
-router.get('/google', passport.authenticate('google', { scope: ['profile', 'email'] }));
-
-// Google Callback Route
-router.get(
-  '/google/callback',
-  passport.authenticate('google', { 
-    session: false, 
-    failureRedirect: `${FRONTEND_URL}/login?error=google_auth_failed` 
-  }),
-  googleAuthCallback
-);
-
-// Admin Routes
-router.get('/users', protect, isAdmin, getAllMembers);
-router.get('/members', protect, isAdmin, getAllMembers);
-router.get('/admin/users', protect, isAdmin, getAllMembers);
-
-router.put('/users/:id', protect, isAdmin, updateMemberByAdmin);
-router.put('/members/:id', protect, isAdmin, updateMemberByAdmin);
-router.put('/admin/users/:id', protect, isAdmin, updateMemberByAdmin);
+    return res.status(200).json({ success: true, data: logs });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: 'Could not fetch attendance logs.' });
+  }
+});
 
 module.exports = router;

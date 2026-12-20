@@ -137,7 +137,10 @@ exports.registerUser = async (req, res) => {
         weight: user.weight,
         height: user.height,
         role: user.role || 'member',
-        isEmailVerified: user.isEmailVerified
+        isEmailVerified: user.isEmailVerified,
+        membershipPlan: user.membershipPlan || 'Free Trial',
+        planExpiryDate: user.planExpiryDate || null,
+        lastCheckIn: user.lastCheckIn || null
       }
     });
   } catch (error) {
@@ -191,7 +194,10 @@ exports.loginUser = async (req, res) => {
         weight: user.weight,
         height: user.height,
         profilePic: user.profilePic,
-        isEmailVerified: user.isEmailVerified
+        isEmailVerified: user.isEmailVerified,
+        membershipPlan: user.membershipPlan || 'Free Trial',
+        planExpiryDate: user.planExpiryDate || null,
+        lastCheckIn: user.lastCheckIn || null
       }
     });
   } catch (error) {
@@ -301,11 +307,18 @@ exports.updateUserProfile = async (req, res) => {
       user.phoneNumber = req.body.phoneNumber;
     }
 
-    const requestedPlan = req.body.membershipPlan;
+    const requestedPlan = req.body.membershipPlan || req.body.activePlan;
     const previousPlan = user.membershipPlan;
 
     if (requestedPlan) {
       user.membershipPlan = requestedPlan;
+
+      // Auto-set 30-day validity when a paid plan is activated or renewed
+      if (requestedPlan !== 'Free Trial') {
+        user.planExpiryDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+      } else {
+        user.planExpiryDate = null;
+      }
     }
 
     const updatedUser = await user.save();
@@ -323,22 +336,27 @@ exports.updateUserProfile = async (req, res) => {
 
     const dietPlan = generateDietPlan(updatedUser.goal || 'Maintenance');
 
+    const userPayload = {
+      id: updatedUser._id,
+      _id: updatedUser._id,
+      name: updatedUser.name,
+      email: updatedUser.email,
+      phoneNumber: updatedUser.phoneNumber,
+      weight: updatedUser.weight,
+      height: updatedUser.height,
+      goal: updatedUser.goal,
+      profilePic: updatedUser.profilePic,
+      role: updatedUser.role,
+      membershipPlan: updatedUser.membershipPlan,
+      planExpiryDate: updatedUser.planExpiryDate,
+      lastCheckIn: updatedUser.lastCheckIn
+    };
+
     return res.status(200).json({
       success: true,
       message: 'Profile updated successfully!',
-      user: {
-        id: updatedUser._id,
-        _id: updatedUser._id,
-        name: updatedUser.name,
-        email: updatedUser.email,
-        phoneNumber: updatedUser.phoneNumber,
-        weight: updatedUser.weight,
-        height: updatedUser.height,
-        goal: updatedUser.goal,
-        profilePic: updatedUser.profilePic,
-        role: updatedUser.role,
-        membershipPlan: updatedUser.membershipPlan
-      },
+      user: userPayload,
+      data: userPayload,
       dietPlan
     });
   } catch (error) {
