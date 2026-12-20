@@ -31,26 +31,40 @@ if (!fs.existsSync(uploadsDir)) {
 }
 
 // 5. SECURITY ENHANCEMENT: Strict CORS Policy Setup
+// 5. SECURITY ENHANCEMENT: Strict CORS Policy Setup
 const allowedOrigins = [
   'http://localhost:5173',
   'http://localhost:3000',
   'https://titanfit-gym.vercel.app',
   process.env.FRONTEND_URL
-].filter(Boolean);
+]
+  .filter(Boolean)
+  .map((url) => url.replace(/\/$/, '')); // Trailing slash hata deta hai
 
 app.use(
   cors({
     origin: function (origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) {
+      // Allow requests with no origin (Postman, curl, mobile apps)
+      if (!origin) return callback(null, true);
+
+      const normalizedOrigin = origin.replace(/\/$/, '');
+      const isAllowed =
+        allowedOrigins.includes(normalizedOrigin) ||
+        /^https:\/\/titanfit-gym.*\.vercel\.app$/.test(normalizedOrigin);
+
+      if (isAllowed) {
         return callback(null, true);
       }
-      return callback(new Error('Blocked by CORS Security Policy'));
+
+      console.log(`CORS Blocked Origin -> ${origin}`);
+      return callback(new Error(`Blocked by CORS Security Policy: ${origin}`));
     },
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE'],
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
   })
 );
+
 
 // Body Parser Limits (Payload Size Protection)
 app.use(express.json({ limit: '10kb' }));
